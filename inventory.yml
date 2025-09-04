@@ -1,4 +1,6 @@
 all:
   hosts:
+    10.0.10.43:
+      ansible_user: root
     10.0.10.76:
       ansible_user: root

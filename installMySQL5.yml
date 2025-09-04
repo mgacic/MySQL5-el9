@@ -33,26 +33,77 @@
 
   tasks:
 
-    - name: Install Percona repo
-      ansible.builtin.command: yum install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm --nogpgcheck
+    - name: Install Percona release package Debian
+      ansible.builtin.apt:
+        deb: "https://repo.percona.com/apt/percona-release_latest.{{ ansible_distribution_release }}_all.deb"
+      when: ansible_os_family == "Debian"
 
-    - name: Enable Percona MySQL 5.7 repo
+    - name: Enable Percona MySQL 5.7 repo Debian
+      ansible.builtin.command: percona-release setup ps57
+      when: ansible_os_family == "Debian"
+
+    - name: Install Percona release enable mysql5.7 repo package Debian
+      ansible.builtin.command: "percona-release setup ps-57"
+      when: ansible_os_family == "Debian"    
+
+    - name: Enable Percona tools repo  Debian
+      ansible.builtin.command: percona-release enable tools release
+      when: ansible_os_family == "Debian"    
+
+    - name: Install required packages Debian
+      ansible.builtin.apt:
+        name:
+          - percona-server-common-5.7
+          - percona-server-server-5.7
+          - percona-server-client-5.7
+          - percona-xtrabackup-24
+          - ssmtp
+          - tar
+          - s-nail
+          - net-tools
+          - nmon
+          - vim
+          - gnupg2
+          - lsb-release
+          - ssmtp
+          - tar
+          - s-nail
+          - net-tools
+          - nmon
+          - vim
+          - python3
+          - python3-pip
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Install PyMySQL package Debian
+      ansible.builtin.command: "pip3 install PyMySQL"
+      when: ansible_os_family == "Debian"
+
+    - name: Install Percona repo RedHat
+      ansible.builtin.command: yum install -y https://repo.percona.com/yum/percona-release-latest.noarch.rpm --nogpgcheck
+      when: ansible_os_family == "RedHat"
+
+    - name: Enable Percona MySQL 5.7 RedHat
       ansible.builtin.command: percona-release enable-only ps-57
       changed_when: false
       args:
-        creates: /etc/yum.repos.d/percona-original-release.repo
+        creates: /etc/yum.repos.d/percona-original-release.repo 
+      when: ansible_os_family == "RedHat"
 
-    - name: Enable Percona tools repo
+    - name: Enable Percona tools repo  RedHat
       ansible.builtin.command: percona-release enable tools release
       args:
         creates: /etc/yum.repos.d/percona-tools.repo
+      when: ansible_os_family == "RedHat"
 
-    - name: Install EPEL repository
+    - name: Install EPEL repository  RedHat
       ansible.builtin.dnf:
         name: epel-release
         state: present
+      when: ansible_os_family == "RedHat"
 
-    - name: Install required packages
+    - name: Install required packages  RedHat
       ansible.builtin.dnf:
         name:
           - Percona-Server-shared-57
@@ -68,6 +119,7 @@
           - python3
           - python3-PyMySQL
         state: present
+      when: ansible_os_family == "RedHat"
 
     - name: Create data and backup directories
       ansible.builtin.file:
@@ -94,16 +146,25 @@
         - ansible_selinux.status == "enabled"
         - sefcontext_result.changed
 
+    - name: Set my.cnf path RedHat
+      ansible.builtin.set_fact:
+        mysql_cnf_path: /etc/my.cnf
+
+    - name: Set my.cnf path Debian
+      ansible.builtin.set_fact:
+        mysql_cnf_path: /etc/mysql/my.cnf
+      when: ansible_os_family == "Debian"
+
     - name: Ensure [mysqld] section exists
       ansible.builtin.lineinfile:
-        path: /etc/my.cnf
+        path: "{{ mysql_cnf_path }}"
         regexp: '^\[mysqld\]'
         line: '[mysqld]'
         state: present
 
     - name: Configure mysqld to use custom data directory
       ansible.builtin.lineinfile:
-        path: /etc/my.cnf
+        path: "{{ mysql_cnf_path }}"
         insertafter: '^\[mysqld\]'
         regexp: '^datadir='
         line: "datadir={{ mysql_data_dir }}"
@@ -117,9 +178,19 @@
         owner: mysql
         group: mysql
 
+    - name: Set mysqld service name
+      ansible.builtin.set_fact:
+        mysql_service_name: mysqld
+
+    - name: Set mysqld service name Debian
+      ansible.builtin.set_fact:
+        mysql_service_name: mysql
+      when: ansible_os_family == "Debian"
+
+
     - name: Ensure MySQL is started and enabled
       ansible.builtin.service:
-        name: mysqld
+        name: "{{ mysql_service_name }}"
         state: started
         enabled: true
 

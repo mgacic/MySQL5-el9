@@ -1,0 +1,143 @@
+apt update
+apt upgrade -y
+cd /opt/
+
+wget https://github.com/prometheus/mysqld_exporter/releases/download/v0.15.1/mysqld_exporter-0.15.1.linux-amd64.tar.gz
+wget https://repo.percona.com/apt/percona-release_latest.focal_all.deb
+
+apt install ./percona-release_latest.focal_all.deb
+
+percona-release setup ps57
+percona-release enable tools release
+
+apt install percona-server-common-5.7 percona-server-server-5.7 percona-server-client-5.7 percona-xtrabackup-24 ssmtp tar s-nail net-tools nmon vim gnupg2 lsb-release ssmtp tar s-nail net-tools nmon vim python3 python3-pip apt install selinux-utils
+ -y
+pip3 install PyMySQL
+
+
+mkdir /opt/database
+mkdir /opt/backup
+
+chown mysql:mysql  /opt/database /opt/backup
+
+if selinuxenabled; then
+  semanage fcontext -a -t mysqld_db_t "/opt/database(/.*)?"
+  restorecon -Rv /opt/database
+fi
+
+
+#################### promijeniti datadir #######################################
+vim /etc/mysql/percona-server.conf.d/mysqld.cnf 
+
+[mysqld]
+datadir=/opt/database
+
+
+
+
+systemctl start mysql
+systemctl enable mysql
+
+
+cat > /usr/local/bin/mysql_backup.sh <<'EOF'
+#!/bin/bash
+LOGFILE="/var/log/mysql_backup_$(date +%F).log"
+TIMESTAMP=$(date +%F-%H-%M)
+BACKUP_DIR="/opt/backup/${TIMESTAMP}"
+
+{
+  echo "[INFO] Starting backup at ${TIMESTAMP}"
+  mkdir -p "${BACKUP_DIR}"
+  xtrabackup --backup --target-dir="${BACKUP_DIR}" --user=root'
+  if [ $? -ne 0 ]; then
+    echo "[ERROR] Backup failed"
+    mail -s "MySQL Backup FAILED on $(hostname)" root < "${LOGFILE}"
+    exit 1
+  fi
+
+  echo "[INFO] Preparing backup"
+  xtrabackup --prepare --target-dir="${BACKUP_DIR}"
+  if [ $? -ne 0 ]; then
+    echo "[ERROR] Backup prepare failed"
+    mail -s "MySQL Backup Prepare FAILED on $(hostname)" root < "${LOGFILE}"
+    exit 1
+  fi
+
+  echo "[INFO] Cleaning old backups"
+  find "{{ mysql_backup_dir }}" -mindepth 1 -maxdepth 1 -type d -mtime +{{ backup_retention_days }} -exec rm -rf {} \;
+
+} > "${LOGFILE}" 2>&1
+EOF
+
+chmod 0755 /usr/local/bin/mysql_backup.sh
+
+
+cat > /usr/local/bin/mysqlcheck_verify.sh <<'EOF'
+#!/bin/bash
+LOGFILE="/tmp/mysqlcheck_$(date +%F).log"
+mysqlcheck -u root --all-databases --check > "${LOGFILE}" 2>&1
+cat "${LOGFILE}" >> /var/log/mysqlcheck.log
+if [ $? -ne 0 ]; then
+  mail -s "MySQL Consistency Check FAILED on $(hostname)" root < "${LOGFILE}"
+fi
+EOF
+
+chmod 0755 /usr/local/bin/mysqlcheck_verify.sh
+
+
+
+# Add MySQL daily backup at 23:00
+( crontab -l 2>/dev/null; echo "0 23 * * * /usr/local/bin/mysql_backup.sh" ) | crontab -
+# Add MySQL consistency check at 22:50
+( crontab -l 2>/dev/null; echo "50 22 * * * /usr/local/bin/mysqlcheck_verify.sh" ) | crontab -
+
+tar -xvzf mysqld_exporter-0.15.1.linux-amd64.tar.gz -C /opt/
+
+cp "/opt/mysqld_exporter-0.15.1.linux-amd64/mysqld_exporter" /usr/local/bin/mysqld_exporter
+chmod 0755 /usr/local/bin/mysqld_exporter
+
+
+
+mysql --connect-expired-password -uroot -p"{{ temp_mysql_root_password.stdout }}" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'nekiPasswordZaExporter#1';"
+
+
+cat > /etc/mysql_exporter.cnf <<'EOF'
+[client]
+user=mysqld_exporter
+password=nekiPasswordZaExporter#1
+EOF
+
+chown root:root /etc/mysql_exporter.cnf
+chmod 0600 /etc/mysql_exporter.cnf
+
+
+cat > /etc/systemd/system/mysqld_exporter.service <<'EOF'
+[Unit]
+Description=Prometheus MySQL Exporter
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/mysqld_exporter --config.my-cnf=/etc/mysql_exporter.cnf --web.listen-address=":9104"
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+chmod 0644 /etc/systemd/system/mysqld_exporter.service
+
+
+systemctl daemon-reload
+systemctl enable --now mysqld_exporter.service
+
+
+
+
+
+
+
+
+
+
+
+
